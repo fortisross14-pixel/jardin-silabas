@@ -122,11 +122,23 @@ button { cursor: pointer; }
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: 1rem; }
 .keypad button { font-size: 1.6rem; font-weight: 700; padding: .8rem; border-radius: 1rem; background: var(--brand-soft); border: 0; }
 
+/* Atrapa la sílaba */
+.bubble-area { position: relative; height: 380px; overflow: hidden; border-radius: 1.5rem; background: linear-gradient(#e0f2fe, #cffafe); touch-action: manipulation; }
+.bubble { position: absolute; bottom: -90px; width: 84px; height: 84px; border-radius: 999px; border: 3px solid rgb(255 255 255 / .9); background: radial-gradient(circle at 30% 30%, #fff, #a5f3fc 45%, #22d3ee); color: #164e63; font-size: 1.9rem; font-weight: 700; box-shadow: 0 6px 14px rgb(8 145 178 / .3); animation-name: rise; animation-timing-function: linear; animation-fill-mode: forwards; }
+@keyframes rise { to { transform: translateY(-480px); } }
+.bubble.popped { animation-play-state: paused; opacity: 0; background: #fde047; transition: opacity .3s ease, background .1s; }
+.bubble.nope { background: radial-gradient(circle at 30% 30%, #fff, #fecaca 45%, #f87171); }
+
+/* ¿Qué sílaba falta? */
+.gap-slot { display: inline-block; min-width: 1.6em; margin: 0 .08em; border-bottom: 6px dashed #c084fc; color: #db2777; }
+
 .balloon { position: fixed; bottom: -80px; font-size: 3rem; animation: floatUp 4s linear forwards; z-index: 50; pointer-events: none; }
 @keyframes floatUp { to { transform: translateY(-120vh) rotate(20deg); opacity: 0; } }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  /* Las burbujas tienen que subir para que el juego funcione: solo más despacio. */
+  *:not(.bubble), *::before, *::after { animation: none !important; transition: none !important; }
+  .bubble { animation-duration: 10s !important; }
 }

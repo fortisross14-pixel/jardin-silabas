@@ -1,7 +1,6 @@
 // Tarjeta sorpresa con sticker y álbum.
-import { ALL_STICKERS, STICKER_COLLECTIONS } from '../data/stickers.js';
+import { ALL_STICKERS, STICKER_COLLECTIONS, collectionComplete, pickSticker } from '../data/stickers.js';
 import { celebrate, esc, on } from '../lib/dom.js';
-import { randomFrom } from '../lib/random.js';
 
 export function rewardHtml() {
   return `
@@ -20,19 +19,23 @@ export function rewardHtml() {
     </div>`;
 }
 
-/** Une la tarjeta: sale un sticker al azar (puede repetirse). */
+/** Une la tarjeta: sale un sticker al azar (puede repetirse, pero se favorecen los que faltan). */
 export function bindReward(root, { store, speech }) {
   on(root, 'click', '[data-open-reward]', (btn) => {
     const card = btn.closest('[data-reward]');
     if (!card || card.classList.contains('open')) return;
-    const sticker = randomFrom(ALL_STICKERS);
+    const sticker = pickSticker(new Set(store.stickers));
     card.querySelector('[data-r-emoji]').textContent = sticker.emoji;
     card.querySelector('[data-r-name]').textContent = sticker.name;
     const isNew = store.addSticker(sticker.id);
-    card.querySelector('[data-r-status]').textContent = isNew ? '✨ ¡Nuevo para el álbum!' : '🔁 Repetido: ya lo tenías';
+    const done = isNew && collectionComplete(new Set(store.stickers), sticker.categoryId);
+    card.querySelector('[data-r-status]').textContent = done
+      ? `🏆 ¡Colección ${sticker.categoryName} completa!`
+      : isNew ? '✨ ¡Nuevo para el álbum!' : '🔁 Repetido: ya lo tenías';
     card.classList.add('open');
-    celebrate(isNew ? 18 : 6);
-    speech.say(isNew ? `¡Nuevo sticker! ${sticker.name}` : `${sticker.name}. Ya lo tenías.`);
+    celebrate(done ? 30 : isNew ? 18 : 6);
+    speech.say(done ? `¡${sticker.name}! ¡Has completado la colección ${sticker.categoryName}!`
+      : isNew ? `¡Nuevo sticker! ${sticker.name}` : `${sticker.name}. Ya lo tenías.`);
   });
 }
 
@@ -42,7 +45,7 @@ export function albumHtml(store) {
   const shelves = STICKER_COLLECTIONS.map((c) => {
     const have = c.stickers.filter((s) => owned.has(s.id)).length;
     return `<div class="bg-white/70 rounded-3xl p-3">
-      <div class="flex justify-between font-bold text-purple-700 mb-2"><span>${esc(c.name)}</span><span class="text-sm text-gray-500">${have}/${c.stickers.length}</span></div>
+      <div class="flex justify-between font-bold text-purple-700 mb-2"><span>${esc(c.name)}</span><span class="text-sm text-gray-500">${have === c.stickers.length ? '🏆 ' : ''}${have}/${c.stickers.length}</span></div>
       <div class="shelf">${c.stickers.map((s) => `<div class="sticker ${owned.has(s.id) ? '' : 'locked'}"><div class="e" aria-hidden="true">${s.emoji}</div><div class="text-xs font-bold mt-1 ${owned.has(s.id) ? 'text-purple-700' : 'text-gray-400'}">${owned.has(s.id) ? esc(s.name) : '???'}</div></div>`).join('')}</div>
     </div>`;
   }).join('');

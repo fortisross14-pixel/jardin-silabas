@@ -45,3 +45,25 @@ Ejemplos que no contenían la sílaba que enseñaban (lo detecta ahora un test a
 - **Progreso** para el adulto: qué le cuesta, qué ya lee sola, últimas sesiones.
 - **Pizarra**: botón «Separar sílabas» automático.
 - Nuevo juego **«Lee y elige el dibujo»**, sin sonido: lectura de verdad.
+
+## Juegos (segunda ronda)
+
+Había juegos casi iguales («Adivina la vocal» / «Escucha y toca», «¿Qué palabra es?» / «Lee y elige el dibujo»). Ahora cada juego trabaja una cosa distinta:
+
+| Juego | Qué trabaja |
+|---|---|
+| 🔊 Escucha y toca | Oído → letra. Empieza con sílabas y sube a palabras parecidas (une los 3 juegos de escuchar). |
+| 👀 Lee y elige el dibujo | Leer sin sonido y entender. |
+| ❓ ¿Qué sílaba falta? *(nuevo)* | Sílabas dentro de palabras. |
+| 🧩 Construye la palabra | Antes siempre 3 sílabas y con voz. Ahora 2–4 sílabas, con dibujo y una sílaba que sobra. |
+| 🫧 Atrapa la sílaba *(nuevo)* | Reconocer rápido entre sílabas parecidas. |
+| ✅ ¿Verdad o mentira? *(nuevo)* | Entender frases. |
+| 🧠 Memory | Dos modos: MAYÚSCULA ↔ minúscula, o palabra ↔ dibujo. |
+
+Los distractores ahora se parecen a la respuesta (misma consonante o misma vocal), para que haga falta leer y no adivinar.
+
+## Stickers
+
+- De 30 a 60: nuevas colecciones Mar, Bichitos, Comida rica, Espacio y Juegos y música.
+- Con un álbum grande casi todo saldría repetido: ahora 2 de cada 3 tarjetas dan uno que falta.
+- Al completar una colección: aviso y trofeo 🏆 en el álbum.

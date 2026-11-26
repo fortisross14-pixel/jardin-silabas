@@ -1,24 +1,28 @@
 // Juegos: 5 retos por partida, con 4 aciertos se gana una tarjeta.
-// Usan las letras que ya conoce (si hay suficiente material) para no frustrar.
+// Cada juego trabaja una cosa distinta y usa las letras que ya conoce
+// (si hay material suficiente; si no, lo más sencillo).
 import { BASIC_SYLLABLES } from '../data/syllables.js';
+import { STATEMENTS } from '../data/statements.js';
 import { WORD_LIST } from '../data/words.js';
 import { readableBy, wordItem } from '../lib/content.js';
-import { celebrate, esc, makeTimers, on } from '../lib/dom.js';
+import { celebrate, coloredWord, esc, makeTimers, on } from '../lib/dom.js';
 import { pickDistinct, randomFrom, shuffle } from '../lib/random.js';
-import { isSimpleWord } from '../lib/syllabify.js';
+import { buildRound, listenRound, missingRound, similarSyllables, truthRound } from '../lib/rounds.js';
+import { isSimpleWord, syllabifyPhrase } from '../lib/syllabify.js';
 import { albumHtml, bindReward, rewardHtml } from './reward.js';
 
 const ROUNDS = 5;
 const TO_WIN = 4;
+const BUBBLES_NEEDED = 3;
 
 const GAMES = {
-  vowels: { icon: '🔤', title: 'Adivina la vocal', blurb: 'Escucha y toca A, E, I, O o U.', bg: 'bg-yellow-50', tip: 'Antes de tocar, que repita el sonido en voz alta.' },
-  listen: { icon: '🔊', title: 'Escucha y toca', blurb: 'Oye «ma» y encuentra ma.', bg: 'bg-blue-50', tip: 'Si falla, decid juntos las dos sílabas despacio.' },
-  readPicture: { icon: '👀', title: 'Lee y elige el dibujo', blurb: 'Lee la palabra (sin sonido) y toca su dibujo.', bg: 'bg-green-50', tip: 'Este no tiene voz: que lea en alto antes de elegir.' },
-  pictureWord: { icon: '🖼️', title: '¿Qué palabra es?', blurb: 'Mira el dibujo y busca su palabra.', bg: 'bg-purple-50', tip: 'Que lea las cuatro opciones en alto antes de elegir.' },
-  similar: { icon: '👂', title: '¿Cuál he dicho?', blurb: 'Escucha y elige entre palabras parecidas.', bg: 'bg-orange-50', tip: 'Fijaos en qué letra cambia entre las palabras.' },
-  order: { icon: '🧩', title: 'Ordena 3 sílabas', blurb: 'Escucha MALETA y ordena ma · le · ta.', bg: 'bg-pink-50', tip: 'Que diga la palabra entera al terminar.' },
-  memory: { icon: '🧠', title: 'Memory MAYÚSCULA / minúscula', blurb: 'Empareja MA ↔ ma, BE ↔ be…', bg: 'bg-rose-50', tip: 'Que lea cada carta al darle la vuelta.' },
+  listen: { icon: '🔊', title: 'Escucha y toca', blurb: 'Oye una sílaba o palabra y tócala.', skill: 'Oído → letra', bg: 'bg-blue-50', tip: 'Antes de tocar, que repita en voz alta lo que ha oído.' },
+  readPicture: { icon: '👀', title: 'Lee y elige el dibujo', blurb: 'Sin sonido: lee la palabra y toca su dibujo.', skill: 'Leer → entender', bg: 'bg-green-50', tip: 'Que lea en alto antes de elegir. Si duda, tapad sílaba a sílaba.' },
+  missing: { icon: '❓', title: '¿Qué sílaba falta?', blurb: 'A la palabra le falta un trozo. ¿Cuál?', skill: 'Sílabas dentro de palabras', bg: 'bg-yellow-50', tip: 'Que lea la palabra completa probando cada opción.' },
+  build: { icon: '🧩', title: 'Construye la palabra', blurb: 'Mira el dibujo y ordena las sílabas. ¡Sobra una!', skill: 'Formar palabras', bg: 'bg-pink-50', tip: 'Que diga cada sílaba al ponerla, y la palabra entera al final.' },
+  bubbles: { icon: '🫧', title: 'Atrapa la sílaba', blurb: 'Explota las burbujas con la sílaba buena.', skill: 'Reconocer rápido', bg: 'bg-cyan-50', tip: 'Que lea en alto cada burbuja que toca.' },
+  truth: { icon: '✅', title: '¿Verdad o mentira?', blurb: 'Lee la frase: ¿es verdad o es broma?', skill: 'Entender frases', bg: 'bg-orange-50', tip: 'Ella lee, tú no. Después preguntad por qué es verdad o mentira.' },
+  memory: { icon: '🧠', title: 'Memory', blurb: 'Parejas: MA ↔ ma, o palabra ↔ dibujo.', skill: 'Memoria y lectura', bg: 'bg-rose-50', tip: 'Que lea cada carta en alto al darle la vuelta.' },
 };
 
 export function render(el, ctx) {
@@ -26,131 +30,152 @@ export function render(el, ctx) {
   const timers = makeTimers();
   const can = readableBy(store.settings);
 
-  // Material: con sus letras si llega; si no, todo lo sencillo.
+  // ---------- Material ----------
   const allWords = WORD_LIST.map(wordItem);
-  const mine = (list, min, filter = () => true) => {
-    const own = list.filter((w) => can.word(w.text) && filter(w));
-    return own.length >= min ? own : list.filter((w) => isSimpleWord(w.text) && filter(w));
+  const mine = (min, filter) => {
+    const own = allWords.filter((w) => can.word(w.text) && filter(w));
+    return own.length >= min ? own : allWords.filter((w) => isSimpleWord(w.text) && filter(w));
   };
-  const cvSyllables = Object.values(BASIC_SYLLABLES).flat().map(([s]) => s).filter((s) => /^[bcdfgjlmnñprstvz][aeiou]$/.test(s));
-  const mySyllables = cvSyllables.filter((s) => can.known.has(s[0].toUpperCase()));
-  const syllablePool = mySyllables.length >= 6 ? mySyllables : cvSyllables;
-  const pictured = mine(allWords, 6, (w) => !!w.emoji);
-  const similarPool = mine(allWords, 6, (w) => w.text.length >= 3 && w.text.length <= 7);
-  const threePool = (() => {
-    const pool = allWords.filter((w) => w.syllables.length === 3 && new Set(w.syllables).size === 3);
-    const own = pool.filter((w) => can.word(w.text));
-    return own.length >= 3 ? own : pool.filter((w) => isSimpleWord(w.text));
+  const cv = Object.values(BASIC_SYLLABLES).flat().map(([x]) => x).filter((x) => /^[bcdfgjlmnñprstvz][aeiou]$/.test(x));
+  const mySyl = cv.filter((x) => can.known.has(x[0].toUpperCase()));
+  const syllables = mySyl.length >= 6 ? mySyl : cv;
+  const pictured = mine(6, (w) => !!w.emoji);
+  const listenWords = mine(6, (w) => w.text.length >= 3 && w.text.length <= 7);
+  const vowelsOnly = store.settings.knownLetters.length === 0;
+  const statements = (() => {
+    const own = STATEMENTS.filter(([, yes, no]) => can.phrase(yes) && can.phrase(no));
+    return own.length >= 6 ? own : STATEMENTS;
   })();
 
   let s = { phase: 'menu' };
   const set = (patch) => { s = { ...s, ...patch }; draw(); };
+  let bubbleTimer = null;
+  const stopBubbles = () => { clearInterval(bubbleTimer); bubbleTimer = null; };
 
-  // ---------- Rondas ----------
-  function makeRound(game, prev) {
-    if (game === 'vowels') {
-      const v = randomFrom(['A', 'E', 'I', 'O', 'U'].filter((x) => x !== prev));
-      return {
-        key: v, skill: 'Sonido → vocal', prompt: '🔊', say: () => speech.say({ text: v.toLowerCase(), rate: 0.7 }),
-        options: ['A', 'E', 'I', 'O', 'U'].map((x) => ({ html: `<span class="text-6xl">${x}</span>`, correct: x === v, label: x })),
-        answer: v,
-      };
-    }
+  // ---------- Retos ----------
+  function makeRound(game, idx, prev) {
     if (game === 'listen') {
-      const syl = randomFrom(syllablePool.filter((x) => x !== prev));
-      const opts = shuffle([syl, ...pickDistinct(syllablePool, 3, (x) => x, [syl])]);
-      return {
-        key: syl, skill: 'Sonido → sílaba', prompt: '🔊', say: () => speech.saySyllable(syl),
-        options: opts.map((x) => ({ html: `<div class="text-5xl">${x}</div><div class="text-xl opacity-80">${x.toUpperCase()}</div>`, correct: x === syl, label: x })),
-        answer: syl,
-      };
+      const r = listenRound(idx, { syllables, words: listenWords, vowelsOnly }, prev);
+      const say = r.kind === 'word' ? () => speech.sayWord(r.answer) : () => speech.saySyllable(r.answer);
+      return { ...r, key: r.answer, label: r.answer, say, auto: true };
     }
     if (game === 'readPicture') {
       const w = randomFrom(pictured.filter((x) => x.text !== prev));
-      const opts = shuffle([w, ...pickDistinct(pictured, 3, (x) => x.emoji, [w.emoji])]);
-      return {
-        key: w.text, skill: 'Lectura → significado', prompt: `<span class="read">${esc(w.text)}</span>`, say: null,
-        options: opts.map((x) => ({ html: `<span class="text-6xl" aria-hidden="true">${x.emoji}</span><span class="sr-only">${esc(x.text)}</span>`, correct: x === w, label: x.text })),
-        answer: w.text, after: () => speech.saySyllablesThenWord(w.syllables, w.text),
-      };
+      const options = shuffle([w, ...pickDistinct(pictured, 3, (x) => x.emoji, [w.emoji])]);
+      return { key: w.text, word: w, label: w.text, options, after: () => speech.saySyllablesThenWord(w.syllables, w.text) };
     }
-    if (game === 'pictureWord') {
-      const w = randomFrom(pictured.filter((x) => x.text !== prev));
-      const opts = shuffle([w, ...pickDistinct(pictured.filter((x) => x.emoji !== w.emoji), 3, (x) => x.text, [w.text])]);
-      return {
-        key: w.text, skill: 'Dibujo → palabra', prompt: `<span class="text-8xl" aria-hidden="true">${w.emoji}</span>`,
-        say: () => speech.sayWord(w.text), sayIsHint: true,
-        options: opts.map((x) => ({ html: `<span class="text-4xl">${esc(x.text)}</span>`, correct: x === w, label: x.text })),
-        answer: w.text,
-      };
+    if (game === 'missing') {
+      const r = missingRound(pictured, syllables, prev);
+      return { ...r, key: r.word.text, label: r.word.text, after: () => speech.saySyllablesThenWord(r.word.syllables, r.word.text) };
     }
-    if (game === 'similar') {
-      const w = randomFrom(similarPool.filter((x) => x.text !== prev));
-      const opts = shuffle([w, ...closestWords(w, similarPool, 3)]);
-      return {
-        key: w.text, skill: 'Escucha → palabra escrita', prompt: '👂', say: () => speech.sayWord(w.text),
-        options: opts.map((x) => ({ html: `<span class="text-4xl">${esc(x.text)}</span>`, correct: x === w, label: x.text })),
-        answer: w.text,
-      };
+    if (game === 'build') {
+      const r = buildRound(pictured, syllables, prev);
+      return { ...r, key: r.word.text, label: r.word.syllables.join(' · '), say: () => speech.sayWord(r.word.text), hint: true, after: () => speech.saySyllablesThenWord(r.word.syllables, r.word.text) };
     }
-    if (game === 'order') {
-      const w = randomFrom(threePool.filter((x) => x.text !== prev));
-      return {
-        key: w.text, skill: 'Ordena las sílabas', prompt: '🔊', say: () => speech.sayWord(w.text),
-        order: { target: w.syllables, placed: [null, null, null], chips: shuffle(w.syllables) },
-        answer: w.syllables.join(' · '),
-      };
+    if (game === 'bubbles') {
+      const target = randomFrom(syllables.filter((x) => x !== prev));
+      return { key: target, target, label: target, others: similarSyllables(target, syllables, 4), caught: 0, mistakes: 0, say: () => speech.saySyllable(target), auto: true };
+    }
+    if (game === 'truth') {
+      const r = truthRound(statements, prev);
+      return { ...r, label: r.isTrue ? 'Verdad' : 'Mentira', after: () => speech.sayPhrase(r.text) };
     }
     return null;
   }
 
-  function closestWords(target, pool, n) {
-    const score = (a, b) => {
-      let x = (a.length === b.length ? 3 : 0) + (a[0] === b[0] ? 2 : 0) + (a.at(-1) === b.at(-1) ? 1 : 0);
-      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] === b[i]) x++;
-      return x + Math.random(); // desempate al azar
-    };
-    return pool.filter((w) => w.text !== target.text)
-      .map((w) => ({ w, v: score(target.text, w.text) }))
-      .sort((a, b) => b.v - a.v).slice(0, n).map((x) => x.w);
-  }
-
-  // ---------- Flujo ----------
-  function startGame(game) {
-    timers.clear();
+  function startGame(game, memoryMode = 'case') {
+    timers.clear(); stopBubbles(); speech.stop();
     if (game === 'memory') {
-      const syls = shuffle(syllablePool).slice(0, 5);
-      const cards = shuffle(syls.flatMap((x) => [{ pair: x, text: x.toUpperCase() }, { pair: x, text: x }]))
-        .map((c) => ({ ...c, open: false, done: false }));
-      set({ phase: 'play', game, cards, first: null, pairs: 0, tries: 0, lock: false });
+      let cards;
+      if (memoryMode === 'picture') {
+        const ws = shuffle(pictured).slice(0, 5);
+        cards = ws.flatMap((w) => [{ pair: w.text, text: w.text, say: w.text }, { pair: w.text, text: w.emoji, pic: true, say: w.text }]);
+      } else {
+        const syls = shuffle(syllables).slice(0, 5);
+        cards = syls.flatMap((x) => [{ pair: x, text: x.toUpperCase(), syl: x }, { pair: x, text: x, syl: x }]);
+      }
+      set({ phase: 'play', game, memoryMode, cards: shuffle(cards).map((c) => ({ ...c, open: false, done: false })), first: null, pairs: 0, tries: 0, lock: false });
       return;
     }
-    const round = makeRound(game);
+    const round = makeRound(game, 0);
     set({ phase: 'play', game, round, idx: 0, results: [], locked: false, picked: null });
-    if (round.say) timers.set(round.say, 350);
+    afterDraw();
   }
 
-  function answer(correct, picked) {
+  /** Lo que pasa al empezar cada reto (voz automática, burbujas). */
+  function afterDraw() {
+    const r = s.round;
+    if (r.auto && r.say) timers.set(r.say, 350);
+    if (s.game === 'bubbles') startBubbles();
+  }
+
+  function answer(correct, picked = null) {
     if (s.locked) return;
+    stopBubbles();
     const results = [...s.results, correct];
     set({ locked: true, results, picked });
     if (correct) {
       celebrate(6);
-      (s.round.after ? s.round.after() : speech.say('¡Muy bien!'));
+      if (s.round.after) s.round.after(); else speech.say('¡Muy bien!');
+    } else if (s.round.after) {
+      s.round.after();
     } else {
-      speech.say(`Era ${s.round.answer.replace(/ · /g, ', ')}`);
+      speech.say(`Era ${s.round.label}`);
     }
     timers.set(() => {
-      if (results.length >= ROUNDS) return finish(results.filter(Boolean).length);
-      const round = makeRound(s.game, s.round.key);
+      if (results.length >= ROUNDS) { finish(results.filter(Boolean).length); return; }
+      const round = makeRound(s.game, s.idx + 1, s.round.key);
       set({ round, idx: s.idx + 1, locked: false, picked: null });
-      if (round.say) timers.set(round.say, 300);
-    }, correct ? 1600 : 2300);
+      afterDraw();
+    }, correct ? 1900 : 2600);
   }
 
   function finish(score) {
-    set({ phase: 'finish', score, won: s.game === 'memory' ? true : score >= TO_WIN });
-    if (s.won) celebrate(16);
+    stopBubbles();
+    const won = s.game === 'memory' || score >= TO_WIN;
+    set({ phase: 'finish', score, won });
+    if (won) celebrate(16);
+  }
+
+  // ---------- Burbujas ----------
+  function startBubbles() {
+    const area = el.querySelector('[data-bubble-area]');
+    if (!area) return;
+    const r = s.round;
+    // Una buena de cada tres, en orden al azar.
+    let bag = [];
+    const spawn = () => {
+      if (!bag.length) bag = shuffle([true, false, false]);
+      const isTarget = bag.pop();
+      const b = document.createElement('button');
+      b.className = 'bubble read';
+      b.dataset.bubble = isTarget ? 'yes' : 'no';
+      b.textContent = isTarget ? r.target : randomFrom(r.others);
+      b.style.left = `${5 + Math.random() * 78}%`;
+      b.style.animationDuration = `${6.5 + Math.random() * 2}s`;
+      b.addEventListener('animationend', () => b.remove());
+      area.appendChild(b);
+    };
+    spawn();
+    bubbleTimer = setInterval(spawn, 1100);
+    timers.set(() => { if (!s.locked && s.round === r) answer(false); }, 35000);
+  }
+
+  function popBubble(b) {
+    if (s.locked || b.classList.contains('popped')) return;
+    const r = s.round;
+    if (b.dataset.bubble === 'yes') {
+      b.classList.add('popped');
+      r.caught += 1;
+      speech.saySyllable(r.target);
+      setTimeout(() => b.remove(), 300);
+    } else {
+      b.classList.add('nope');
+      r.mistakes += 1;
+    }
+    const counter = el.querySelector('[data-bubble-count]');
+    if (counter) counter.textContent = '🫧'.repeat(r.caught) + '⚪'.repeat(Math.max(0, BUBBLES_NEEDED - r.caught));
+    if (r.caught >= BUBBLES_NEEDED) answer(r.mistakes <= 1);
   }
 
   // ---------- Memory ----------
@@ -158,43 +183,43 @@ export function render(el, ctx) {
     const card = s.cards[i];
     if (s.lock || card.open || card.done) return;
     const cards = s.cards.map((c, j) => (j === i ? { ...c, open: true } : c));
-    speech.saySyllable(card.pair);
+    if (card.syl) speech.saySyllable(card.syl); else speech.sayWord(card.say);
     if (s.first === null) { set({ cards, first: i }); return; }
     const a = cards[s.first];
     const tries = s.tries + 1;
     if (a.pair === card.pair) {
-      const done = cards.map((c) => (c.pair === card.pair ? { ...c, done: true } : c));
       const pairs = s.pairs + 1;
-      set({ cards: done, first: null, pairs, tries });
+      set({ cards: cards.map((c) => (c.pair === card.pair ? { ...c, done: true } : c)), first: null, pairs, tries });
       celebrate(4);
       if (pairs === 5) timers.set(() => finish(5), 1200);
     } else {
       set({ cards, first: null, tries, lock: true });
-      timers.set(() => set({ cards: s.cards.map((c) => (c.done ? c : { ...c, open: false })), lock: false }), 1000);
+      timers.set(() => set({ cards: s.cards.map((c) => (c.done ? c : { ...c, open: false })), lock: false }), 1100);
     }
   }
 
-  // ---------- Ordenar ----------
-  function place(chip, slot) {
+  // ---------- Construir ----------
+  function place(id, slot) {
     if (s.locked) return;
-    const o = s.round.order;
-    const placed = [...o.placed];
-    const idx = slot ?? placed.indexOf(null);
-    if (idx < 0 || placed[idx]) return;
-    placed[idx] = chip;
-    const remaining = [...o.chips];
-    remaining.splice(remaining.indexOf(chip), 1);
-    set({ round: { ...s.round, order: { ...o, placed, chips: remaining } } });
-    if (placed.every(Boolean)) timers.set(() => answer(placed.join('|') === o.target.join('|')), 300);
+    const r = s.round;
+    const chip = r.chips.find((c) => c.id === id);
+    if (!chip || r.placed.some((p) => p?.id === id)) return;
+    const placed = [...r.placed];
+    const at = slot ?? placed.indexOf(null);
+    if (at < 0 || placed[at]) return;
+    placed[at] = chip;
+    speech.saySyllable(chip.text);
+    set({ round: { ...r, placed } });
+    if (placed.every(Boolean)) {
+      const ok = placed.map((p) => p.text).join('|') === r.word.syllables.join('|');
+      timers.set(() => answer(ok), 400);
+    }
   }
   function unplace(slot) {
-    if (s.locked) return;
-    const o = s.round.order;
-    if (!o.placed[slot]) return;
-    const placed = [...o.placed];
-    const chip = placed[slot];
+    if (s.locked || !s.round.placed[slot]) return;
+    const placed = [...s.round.placed];
     placed[slot] = null;
-    set({ round: { ...s.round, order: { ...o, placed, chips: [...o.chips, chip] } } });
+    set({ round: { ...s.round, placed } });
   }
 
   // ---------- Pintar ----------
@@ -206,12 +231,21 @@ export function render(el, ctx) {
         <p class="lead">5 retos · con 4 aciertos, tarjeta sorpresa.</p>
         <p class="text-center text-sm text-gray-500 mt-1">Con sus letras: <span class="read font-bold">${letters.map(esc).join(' ') || 'vocales'}</span></p>
         <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
-          ${Object.entries(GAMES).map(([id, g]) => `
+          ${Object.entries(GAMES).map(([id, g]) => (id === 'memory' ? `
+            <div class="card ${g.bg} p-5 !text-left">
+              <div class="text-4xl" aria-hidden="true">${g.icon}</div>
+              <div class="text-xl font-bold text-purple-700 mt-1">${g.title}</div>
+              <p class="text-gray-600">${g.blurb}</p>
+              <div class="flex gap-2 mt-3">
+                <button class="btn" data-memory="case">Aa · aa</button>
+                <button class="btn" data-memory="picture">🖼️ · palabra</button>
+              </div>
+            </div>` : `
             <button class="card ${g.bg} p-5 !text-left" data-game="${id}">
               <div class="text-4xl" aria-hidden="true">${g.icon}</div>
               <div class="text-xl font-bold text-purple-700 mt-1">${g.title}</div>
               <p class="text-gray-600">${g.blurb}</p>
-            </button>`).join('')}
+            </button>`)).join('')}
         </div>
         <div class="mt-6">${albumHtml(store)}</div>
       </section>`;
@@ -220,23 +254,99 @@ export function render(el, ctx) {
   function header(progressHtml, right) {
     const g = GAMES[s.game];
     return `
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
         <button class="btn" data-menu>← Juegos</button>
         <h1 class="text-2xl font-bold text-purple-700">${g.icon} ${g.title}</h1>
         <span class="font-bold text-purple-700">${right}</span>
       </div>
-      <div class="flex justify-center gap-2 mb-4">${progressHtml}</div>`;
+      <div class="flex justify-center gap-2 mb-2">${progressHtml}</div>
+      <p class="text-center text-purple-700 font-semibold mb-3">${g.skill}</p>`;
   }
 
-  function tipHtml() {
-    return `<details class="tip mt-6"><summary>💡 Para el adulto</summary><ul><li>${GAMES[s.game].tip}</li></ul></details>`;
+  const tipHtml = () => `<details class="tip mt-6"><summary>💡 Para el adulto</summary><ul><li>${GAMES[s.game].tip}</li></ul></details>`;
+
+  const optionClass = (i, correct) => (s.locked ? (correct ? 'right' : s.picked === i ? 'wrong' : 'opacity-50') : '');
+
+  function bodyFor(r) {
+    const g = s.game;
+    if (g === 'listen') {
+      const big = r.kind === 'word' ? 'text-4xl' : 'text-6xl';
+      const cols = r.options.length === 5 ? 'grid-cols-3 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4';
+      return `
+        <div class="board !min-h-[120px] mb-3"><div class="text-6xl" aria-hidden="true">👂</div></div>
+        <div class="text-center mb-5"><button class="btn btn-soft" data-say>🔊 Otra vez</button></div>
+        <div class="grid ${cols} gap-4">${r.options.map((o, i) => `<button class="option read ${optionClass(i, o === r.answer)}" data-opt="${i}" ${s.locked ? 'disabled' : ''}><span class="${big}">${esc(o)}</span></button>`).join('')}</div>`;
+    }
+    if (g === 'readPicture') {
+      return `
+        <div class="board !min-h-[150px] mb-5"><div class="board-text">${esc(r.word.text)}</div></div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">${r.options.map((o, i) => `<button class="option ${optionClass(i, o === r.word)}" data-opt="${i}" aria-label="${esc(o.text)}" ${s.locked ? 'disabled' : ''}><span class="text-6xl" aria-hidden="true">${o.emoji}</span></button>`).join('')}</div>`;
+    }
+    if (g === 'missing') {
+      const parts = r.word.syllables.map((syl, i) => (i === r.hole
+        ? `<span class="gap-slot">${s.locked ? esc(r.answer) : '?'}</span>`
+        : `<span>${esc(syl)}</span>`)).join('');
+      return `
+        <div class="board !min-h-[180px] mb-5"><div class="text-6xl mb-2" aria-hidden="true">${r.word.emoji}</div><div class="board-text">${parts}</div></div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">${r.options.map((o, i) => `<button class="option read ${optionClass(i, o === r.answer)}" data-opt="${i}" ${s.locked ? 'disabled' : ''}><span class="text-5xl">${esc(o)}</span></button>`).join('')}</div>`;
+    }
+    if (g === 'build') {
+      const used = new Set(r.placed.filter(Boolean).map((p) => p.id));
+      const cols = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }[r.placed.length];
+      return `
+        <div class="board !min-h-[140px] mb-3"><div class="text-7xl" aria-hidden="true">${r.word.emoji}</div></div>
+        <div class="text-center mb-4"><button class="btn btn-soft" data-say>🔊 Pista: escuchar</button></div>
+        <div class="grid ${cols} gap-3 max-w-2xl mx-auto mb-5">
+          ${r.placed.map((c, i) => `<button class="slot" data-slot="${i}" aria-label="Caja ${i + 1}${c ? `: ${esc(c.text)}` : ' vacía'}">${c ? esc(c.text) : '○'}</button>`).join('')}
+        </div>
+        <div class="flex flex-wrap justify-center gap-3">
+          ${r.chips.filter((c) => !used.has(c.id)).map((c) => `<button class="option read text-3xl !px-7 !py-4" draggable="true" data-chip="${c.id}">${esc(c.text)}</button>`).join('')}
+        </div>
+        <p class="text-center text-sm text-gray-500 mt-3">Toca o arrastra. Toca una caja para quitarla.</p>`;
+    }
+    if (g === 'bubbles') {
+      return `
+        <div class="flex items-center justify-center gap-4 mb-3">
+          <span class="text-lg">Atrapa:</span>
+          <span class="read text-5xl font-bold text-purple-700 bg-purple-100 rounded-2xl px-5 py-1">${esc(r.target)}</span>
+          <button class="btn btn-soft" data-say aria-label="Escuchar">🔊</button>
+        </div>
+        <p class="text-center text-2xl mb-2" data-bubble-count aria-live="polite">${'⚪'.repeat(BUBBLES_NEEDED)}</p>
+        <div class="bubble-area" data-bubble-area></div>`;
+    }
+    if (g === 'truth') {
+      let n = 0;
+      const phrase = syllabifyPhrase(r.text).map(({ word, syllables: sy }) => {
+        const html = store.settings.showSyllableColors ? coloredWord(sy, n) : esc(word);
+        n += sy.length;
+        return `<span class="word">${html}</span>`;
+      }).join(' ');
+      return `
+        <div class="board !min-h-[200px] mb-5"><div class="text-7xl mb-3" aria-hidden="true">${r.emoji}</div><div class="board-text phrase">${phrase}</div></div>
+        <div class="grid grid-cols-2 gap-4 max-w-xl mx-auto">
+          <button class="option ${optionClass(0, r.isTrue)}" data-opt="0" ${s.locked ? 'disabled' : ''}><span class="text-5xl" aria-hidden="true">👍</span><div class="text-2xl">Verdad</div></button>
+          <button class="option ${optionClass(1, !r.isTrue)}" data-opt="1" ${s.locked ? 'disabled' : ''}><span class="text-5xl" aria-hidden="true">🤪</span><div class="text-2xl">Mentira</div></button>
+        </div>`;
+    }
+    return '';
+  }
+
+  function isCorrect(i) {
+    const r = s.round;
+    if (s.game === 'listen' || s.game === 'missing') return r.options[i] === r.answer;
+    if (s.game === 'readPicture') return r.options[i] === r.word;
+    if (s.game === 'truth') return (i === 0) === r.isTrue;
+    return false;
   }
 
   function drawPlay() {
     if (s.game === 'memory') {
       el.innerHTML = `<section class="panel">
         ${header(Array.from({ length: 5 }, (_, i) => `<span class="dot ${i < s.pairs ? 'ok' : i === s.pairs ? 'current' : ''}">${i < s.pairs ? '✓' : i + 1}</span>`).join(''), `Intentos: ${s.tries}`)}
-        <div class="memory">${s.cards.map((c, i) => `<button class="mem-card ${c.done ? 'matched' : c.open ? 'revealed' : ''}" data-flip="${i}" ${c.done ? 'disabled' : ''} aria-label="${c.open || c.done ? esc(c.text) : 'carta boca abajo'}">${c.open || c.done ? esc(c.text) : '?'}</button>`).join('')}</div>
+        <div class="memory">${s.cards.map((c, i) => {
+          const shown = c.open || c.done;
+          return `<button class="mem-card ${c.done ? 'matched' : c.open ? 'revealed' : ''} ${c.pic && shown ? '!text-5xl' : ''}" data-flip="${i}" ${c.done ? 'disabled' : ''} aria-label="${shown ? esc(c.pic ? c.say : c.text) : 'carta boca abajo'}">${shown ? esc(c.text) : '?'}</button>`;
+        }).join('')}</div>
         ${tipHtml()}
       </section>`;
       return;
@@ -247,47 +357,25 @@ export function render(el, ctx) {
       const cls = res === undefined ? (i === s.idx ? 'current' : '') : res ? 'ok' : 'wrong';
       return `<span class="dot ${cls}">${res === undefined ? i + 1 : res ? '✓' : '×'}</span>`;
     }).join('');
-    const feedback = s.locked ? (s.results.at(-1) ? `<p class="text-3xl font-bold text-green-600 text-center mt-5">¡Muy bien! ⭐</p>` : `<p class="text-2xl font-bold text-amber-600 text-center mt-5">Casi. Era <span class="read">${esc(r.answer)}</span></p>`) : '';
-
-    let body;
-    if (r.order) {
-      const o = r.order;
-      body = `
-        <div class="grid grid-cols-3 gap-3 max-w-xl mx-auto mb-5">
-          ${o.placed.map((c, i) => `<button class="slot" data-slot="${i}" aria-label="Caja ${i + 1}${c ? `: ${esc(c)}` : ' vacía'}">${c ? esc(c) : '○'}</button>`).join('')}
-        </div>
-        <div class="flex flex-wrap justify-center gap-3">
-          ${o.chips.map((c) => `<button class="option read text-3xl !px-7 !py-4" draggable="true" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}
-        </div>
-        <p class="text-center text-sm text-gray-500 mt-3">Toca o arrastra. Toca una caja para quitar su sílaba.</p>`;
-    } else {
-      const cols = r.options.length === 5 ? 'grid-cols-3 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4';
-      body = `<div class="grid ${cols} gap-4">
-        ${r.options.map((o, i) => {
-          const state = s.locked ? (o.correct ? 'right' : (s.picked === i ? 'wrong' : 'opacity-50')) : '';
-          return `<button class="option read ${state}" data-opt="${i}" aria-label="${esc(o.label)}" ${s.locked ? 'disabled' : ''}>${o.html}</button>`;
-        }).join('')}
-      </div>`;
-    }
-
+    const feedback = s.locked
+      ? (s.results.at(-1)
+        ? '<p class="text-3xl font-bold text-green-600 text-center mt-5">¡Muy bien! ⭐</p>'
+        : `<p class="text-2xl font-bold text-amber-600 text-center mt-5">Casi. Era <span class="read">${esc(r.label)}</span></p>`)
+      : '';
     el.innerHTML = `<section class="panel">
       ${header(dots, `Aciertos: ${s.results.filter(Boolean).length}`)}
-      <p class="text-center text-purple-700 font-semibold">${r.skill}</p>
-      <div class="board !min-h-[150px] mt-2 mb-4"><div class="board-text phrase">${r.prompt}</div></div>
-      ${r.say ? `<div class="text-center mb-5"><button class="btn btn-soft" data-say>🔊 ${r.sayIsHint ? 'Pista: escuchar' : 'Otra vez'}</button></div>` : ''}
-      ${body}
+      ${bodyFor(r)}
       ${feedback}
       ${tipHtml()}
     </section>`;
   }
 
   function drawFinish() {
-    const won = s.won;
     el.innerHTML = `<section class="panel text-center">
-      <div class="text-7xl" aria-hidden="true">${won ? '🏆' : '💪'}</div>
-      <h1 class="h-title mt-2">${s.game === 'memory' ? '¡Memory completado!' : `${s.score} de ${ROUNDS}${won ? ' · ¡Has ganado!' : ''}`}</h1>
-      <p class="lead">${won ? '¡Tarjeta sorpresa! Puede salir un sticker nuevo… o uno repetido.' : `Con ${TO_WIN} aciertos ganas tarjeta. ¡Otra vez!`}</p>
-      ${won ? `<div class="mt-5">${rewardHtml()}</div>` : ''}
+      <div class="text-7xl" aria-hidden="true">${s.won ? '🏆' : '💪'}</div>
+      <h1 class="h-title mt-2">${s.game === 'memory' ? `¡Memory en ${s.tries} intentos!` : `${s.score} de ${ROUNDS}${s.won ? ' · ¡Has ganado!' : ''}`}</h1>
+      <p class="lead">${s.won ? '¡Tarjeta sorpresa!' : `Con ${TO_WIN} aciertos ganas tarjeta. ¡Otra vez!`}</p>
+      ${s.won ? `<div class="mt-5">${rewardHtml()}</div>` : ''}
       <div class="flex flex-wrap justify-center gap-3 mt-6">
         <button class="btn btn-primary text-lg" data-retry>🔄 Jugar otra vez</button>
         <button class="btn text-lg" data-menu>🎮 Otro juego</button>
@@ -302,24 +390,26 @@ export function render(el, ctx) {
   }
 
   on(el, 'click', '[data-game]', (b) => startGame(b.dataset.game));
-  on(el, 'click', '[data-menu]', () => { timers.clear(); speech.stop(); set({ phase: 'menu' }); });
-  on(el, 'click', '[data-retry]', () => startGame(s.game));
+  on(el, 'click', '[data-memory]', (b) => startGame('memory', b.dataset.memory));
+  on(el, 'click', '[data-menu]', () => { timers.clear(); stopBubbles(); speech.stop(); set({ phase: 'menu' }); });
+  on(el, 'click', '[data-retry]', () => startGame(s.game, s.memoryMode));
   on(el, 'click', '[data-say]', () => s.round?.say?.());
-  on(el, 'click', '[data-opt]', (b) => { const i = Number(b.dataset.opt); answer(s.round.options[i].correct, i); });
+  on(el, 'click', '[data-opt]', (b) => { const i = Number(b.dataset.opt); answer(isCorrect(i), i); });
   on(el, 'click', '[data-flip]', (b) => flip(Number(b.dataset.flip)));
-  on(el, 'click', '[data-chip]', (b) => place(b.dataset.chip));
+  on(el, 'click', '[data-chip]', (b) => place(Number(b.dataset.chip)));
   on(el, 'click', '[data-slot]', (b) => unplace(Number(b.dataset.slot)));
+  on(el, 'pointerdown', '[data-bubble]', (b, e) => { e.preventDefault(); popBubble(b); });
   on(el, 'dragstart', '[data-chip]', (b, e) => e.dataTransfer?.setData('text/plain', b.dataset.chip));
   on(el, 'dragover', '[data-slot]', (_b, e) => e.preventDefault());
   on(el, 'dragenter', '[data-slot]', (b) => b.classList.add('drag-over'));
   on(el, 'dragleave', '[data-slot]', (b) => b.classList.remove('drag-over'));
   on(el, 'drop', '[data-slot]', (b, e) => {
     e.preventDefault();
-    const chip = e.dataTransfer?.getData('text/plain');
-    if (chip) place(chip, Number(b.dataset.slot));
+    const id = e.dataTransfer?.getData('text/plain');
+    if (id !== '' && id !== undefined) place(Number(id), Number(b.dataset.slot));
   });
   bindReward(el, ctx);
 
   draw();
-  return () => timers.clear();
+  return () => { timers.clear(); stopBubbles(); };
 }
